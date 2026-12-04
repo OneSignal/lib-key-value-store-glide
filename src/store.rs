@@ -1,11 +1,11 @@
-use std::{ops::RangeInclusive, sync::Arc};
+use std::{ops::RangeInclusive, sync::Arc, time::Duration};
 
 use arc_swap::ArcSwap;
-use glide_core::{
-    client::{AuthenticationInfo, Client, ConnectionRetryStrategy, NodeAddress, NodeDiscoveryMode},
-    ConnectionRequest,
-};
 
+use glide::{
+    BackoffStrategy, GlideClient, GlideClientConfiguration, GlideError, NodeAddress,
+    ServerCredentials,
+};
 use rand::Rng;
 use thiserror::Error;
 use tokio::task::JoinHandle;
@@ -18,7 +18,7 @@ pub const REFRESH_INTERVAL_RANGE: RangeInclusive<u64> = 54..=66; // 1 minute +/-
 #[derive(Error, Debug)]
 pub enum KeyValueStoreError {
     #[error("Valkey error: {0}")]
-    ValkeyError(#[from] glide_core::client::ConnectionError),
+    ValkeyError(#[from] GlideError),
 
     #[error("Token source error: {0}")]
     TokenSourceError(#[from] token_source::TokenSourceError),
@@ -26,7 +26,7 @@ pub enum KeyValueStoreError {
 
 #[derive(Clone)]
 pub struct KeyValueStore {
-    client: Arc<ArcSwap<Client>>,
+    client: Arc<ArcSwap<GlideClient>>,
     _refresh_task: Arc<AbortOnDropHandle<()>>,
 }
 
@@ -55,66 +55,38 @@ impl KeyValueStore {
         Ok(store)
     }
 
-    pub fn client(&self) -> Client {
+    pub fn client(&self) -> GlideClient {
         self.client.load().as_ref().clone()
     }
 
-    async fn connect(
-        config: &KeyValueStoreConfig,
-        token: &str,
-    ) -> Result<Client, glide_core::client::ConnectionError> {
+    async fn connect(config: &KeyValueStoreConfig, token: &str) -> Result<GlideClient, GlideError> {
         let request = Self::connection_request(config, token);
-        Client::new(request, None).await
+        GlideClient::connect(request).await
     }
 
-    fn connection_request(config: &KeyValueStoreConfig, token: &str) -> ConnectionRequest {
-        ConnectionRequest {
-            addresses: vec![NodeAddress {
-                host: config.host.clone(),
-                port: config.port,
-            }],
-            connection_retry_strategy: Some(ConnectionRetryStrategy {
-                exponent_base: 2,
-                factor: 100,
-                number_of_retries: config.number_of_retries as u32,
-                jitter_percent: Some(20),
-            }),
-            authentication_info: Some(AuthenticationInfo {
-                username: None,
-                password: Some(token.to_string()),
-                iam_config: None,
-            }),
-            cluster_mode_enabled: config.cluster_mode_enabled,
-            request_timeout: config.request_timeout,
-            refresh_topology_from_initial_nodes: false,
-            // The current implementation uses TTL-based expiration only. There is no server-side invalidation
-            // Which is unacceptable for OneSignal uses cases
-            client_side_cache: None,
-            read_from: None,
-            client_name: None,
-            lib_name: None,
-            tcp_nodelay: true,
-            root_certs: vec![],
-            client_cert: vec![],
-            client_key: vec![],
-            database_id: 0,
-            lazy_connect: false,
-            read_only: false,
-            node_discovery_mode: NodeDiscoveryMode::default(),
-            protocol: None,
-            tls_mode: None,
-            connection_timeout: Some(config.connection_timeout),
-            periodic_checks: None,
-            pubsub_subscriptions: None,
-            inflight_requests_limit: None,
-            compression_config: None,
-            pubsub_reconciliation_interval_ms: None,
-            address_resolver: None,
+    fn connection_request(config: &KeyValueStoreConfig, token: &str) -> GlideClientConfiguration {
+        let mut configuration = GlideClientConfiguration::new(vec![NodeAddress {
+            host: config.host.clone(),
+            port: config.port,
+        }])
+        .connection_timeout(Duration::from_millis(config.connection_timeout as u64))
+        .reconnect_strategy(BackoffStrategy {
+            exponent_base: 2,
+            factor: 100,
+            num_of_retries: config.number_of_retries as u32,
+            jitter_percent: Some(20),
+        })
+        .credentials(ServerCredentials::password(token.to_string()));
+
+        if let Some(request_timeout) = config.request_timeout {
+            configuration =
+                configuration.request_timeout(Duration::from_millis(request_timeout as u64));
         }
+        configuration
     }
 
     async fn start_refresh_task(
-        client: Arc<ArcSwap<Client>>,
+        client: Arc<ArcSwap<GlideClient>>,
         config: &KeyValueStoreConfig,
         token_source: Box<dyn KeyValueTokenSource + Send + Sync + 'static>,
         initial_token: &str,
@@ -166,34 +138,18 @@ impl KeyValueStore {
             }
         })
     }
-
-    #[cfg(test)]
-    pub async fn statistics(&self) -> crate::test_utils::CacheStatistics {
-        let client = self.client();
-
-        let hit: usize = redis::from_redis_value(&client.cache_hit_rate().unwrap()).unwrap();
-        let miss: usize = redis::from_redis_value(&client.cache_miss_rate().unwrap()).unwrap();
-        let invalidate: usize =
-            redis::from_redis_value(&client.cache_evictions().unwrap()).unwrap();
-
-        crate::test_utils::CacheStatistics {
-            hit,
-            miss,
-            invalidate,
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use redis::PipelineRetryStrategy;
+    use glide::{AsyncTypedCommands, FromValkeyValue, PipelineOptions};
     use serial_test::serial;
 
     use super::*;
     use crate::config::{KeyValueStoreConfig, TokenSourceMethodConfig};
-    use crate::{test_utils::*, RedisExtensions};
+    use crate::test_utils::*;
 
     #[should_panic(expected = "WRONGPASS: invalid username-password pair or user is disabled")]
     #[tokio::test]
@@ -212,7 +168,7 @@ mod tests {
     #[serial]
     async fn test_exists_returns_false_for_nonexistent_key() {
         let store = key_value_store().await;
-        let mut client = store.client();
+        let client = store.client();
 
         let test_key = random_key();
         client.del(&test_key).await.unwrap();
@@ -228,7 +184,7 @@ mod tests {
     #[serial]
     async fn test_exists_returns_true_for_existing_key() {
         let store = key_value_store().await;
-        let mut client = store.client();
+        let client = store.client();
 
         let test_key = &random_key();
         let test_value = "";
@@ -251,7 +207,7 @@ mod tests {
     #[serial]
     async fn test_set_and_delete_operations() {
         let store = key_value_store().await;
-        let mut client = store.client();
+        let client = store.client();
 
         let test_key = &random_key();
         let test_value = "test_value";
@@ -280,7 +236,7 @@ mod tests {
     #[serial]
     async fn test_multiple_operations_with_different_keys() {
         let store = key_value_store().await;
-        let mut client = store.client();
+        let client = store.client();
 
         let key1 = &random_key();
         let key2 = &random_key();
@@ -332,13 +288,14 @@ mod tests {
         config.request_timeout = Some(30000);
 
         let store = KeyValueStore::new(&config).await.unwrap();
-        let mut client = store.client();
+        let client = store.client();
 
         let sleep_task = {
-            let mut client = client.clone();
+            let client = client.clone();
             tokio::spawn(async move {
+                use glide::AsyncCommands;
                 client
-                    .send_command(redis::cmd("debug").arg("sleep").arg(2), None)
+                    .glide_send_command(glide::cmd("debug").with_arg("sleep").with_arg(2))
                     .await
                     .expect("Failed to sleep");
             })
@@ -360,24 +317,26 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_connection_swapping() {
+        use glide::AsyncCommands;
+
         let mut config = test_config();
         config.request_timeout = Some(30000);
 
         let store = KeyValueStore::new(&config).await.unwrap();
-        let mut client1 = store.client();
+        let client1 = store.client();
 
         let sleep_task = tokio::spawn(async move {
             client1
-                .send_command(redis::cmd("debug").arg("sleep").arg(3), None)
+                .glide_send_command(glide::cmd("debug").with_arg("sleep").with_arg(3))
                 .await
                 .expect("Failed to sleep");
         });
 
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let mut client2 = store.client();
+        let client2 = store.client();
 
         client2
-            .send_command(redis::cmd("debug").arg("sleep").arg(1), None)
+            .glide_send_command(glide::cmd("debug").with_arg("sleep").with_arg(1))
             .await
             .expect("Failed to sleep");
 
@@ -416,28 +375,22 @@ mod tests {
         let config = test_config();
 
         let store = KeyValueStore::new(&config).await.unwrap();
-        let mut client = store.client();
+        let client = store.client();
 
         let key = &random_key();
 
-        let mut pipeline = redis::pipe();
+        let mut pipeline = glide::pipe();
         pipeline.get(key);
         pipeline.set_ex(key, 1, 60);
         pipeline.get(key);
 
-        let (first, _, second): (Option<u32>, (), u32) = redis::from_redis_value(
-            &client
-                .send_pipeline(
-                    &pipeline,
-                    None,
-                    true,
-                    None,
-                    PipelineRetryStrategy::new(false, false),
-                )
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let result = &client
+            .exec(&pipeline, true, &PipelineOptions::default())
+            .await
+            .unwrap();
+
+        let first = <Option<u32>>::from_owned_valkey_value(result[0].clone()).unwrap();
+        let second = <u32>::from_owned_valkey_value(result[2].clone()).unwrap();
 
         assert!(first.is_none());
         assert_eq!(1, second);
