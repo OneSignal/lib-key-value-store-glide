@@ -4,44 +4,9 @@
 This crates provides a valkey-glide client which authenticates against GCP (Google Cloud Platform)
 to obtain and refresh the required credential as needed.
 
-## Version restrictions
-
-The glide-core crate from valkey-glide lays a number of versioning restrictions we must abide by
-to use it. These include:
-
-- This must be included in your `.cargo/config.toml` file or your project will not build:
-```
-[env]
-GLIDE_VERSION = "0.1.0"
-```
-- The _exact_ redis-rs included in this crate must be used if you want to interact with any redis-rs type
-(calling `from_redis_value` for example).
-
-There are built in helper methods in redis_extensions.rs to reduce the need for this, as this can be problematic
-for some projects which include a more recent version of the same crate.
-
-This crate reexports all of the vendored Redis, so when necessary it can be accessed even in projects with disjoint
-redis-rs versions already included:
-
-```
-use key_value_store_glide::redis as glide_redis;
-```
-
-otherwise you may get errors like:
-
-```
-     |                        ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `redis::Value`, found `redis::types::Value`
-     |                        |
-     |                        arguments to this function are incorrect
-     |
-note: there are multiple different versions of crate `redis` in the dependency graph
-```
-
-See examples/pipeline.rs for details.
-
 ## KeyValueStore
 
-The entrypoint of this library is `KeyValueStore` which is a wrapper around a `glide_core::client::Client`
+The entrypoint of this library is `KeyValueStore` which is a wrapper around a `GlideClient`
 from valkey-glide. This can be cloned and used in parallel.
 However it is also cluster aware and allows pipelining and other cluster aware actions to be taken easily.
 
