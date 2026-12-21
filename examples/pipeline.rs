@@ -2,9 +2,7 @@ use std::fs::File;
 
 use key_value_store_glide::{KeyValueStore, KeyValueStoreConfig};
 
-// Pipelining requires using Redis type directly
-// so use the re-exported version explicitly
-use key_value_store_glide::redis as glide_redis;
+use glide_core_engine::{from_redis_value, pipe, PipelineRetryStrategy};
 
 #[tokio::main]
 pub async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -18,20 +16,20 @@ pub async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let key = "pipeline-key";
 
-    let mut pipeline = glide_redis::pipe();
+    let mut pipeline = pipe();
     pipeline.del(key);
     pipeline.get(key);
     pipeline.set_ex(key, 1, 60);
     pipeline.get(key);
 
-    let (_, first, _, second): ((), Option<u32>, (), u32) = glide_redis::from_redis_value(
+    let (_, first, _, second): ((), Option<u32>, (), u32) = from_redis_value(
         &client
             .send_pipeline(
                 &pipeline,
                 None,
                 true,
                 None,
-                glide_redis::PipelineRetryStrategy::new(false, false),
+                PipelineRetryStrategy::new(false, false),
             )
             .await
             .unwrap(),
