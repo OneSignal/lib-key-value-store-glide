@@ -198,7 +198,7 @@ impl KeyValueStore {
 mod tests {
     use std::time::Duration;
 
-    use glide_core_engine::PipelineRetryStrategy;
+    use glide_core_engine::{cmd, PipelineRetryStrategy};
     use serial_test::serial;
 
     use super::*;
@@ -348,7 +348,7 @@ mod tests {
             let mut client = client.clone();
             tokio::spawn(async move {
                 client
-                    .send_command(glide_core_engine::cmd("debug").arg("sleep").arg(2), None)
+                    .send_command(cmd("debug").arg("sleep").arg(2), None)
                     .await
                     .expect("Failed to sleep");
             })
@@ -378,7 +378,7 @@ mod tests {
 
         let sleep_task = tokio::spawn(async move {
             client1
-                .send_command(glide_core_engine::cmd("debug").arg("sleep").arg(3), None)
+                .send_command(cmd("debug").arg("sleep").arg(3), None)
                 .await
                 .expect("Failed to sleep");
         });
@@ -387,7 +387,7 @@ mod tests {
         let mut client2 = store.client();
 
         client2
-            .send_command(glide_core_engine::cmd("debug").arg("sleep").arg(1), None)
+            .send_command(cmd("debug").arg("sleep").arg(1), None)
             .await
             .expect("Failed to sleep");
 
