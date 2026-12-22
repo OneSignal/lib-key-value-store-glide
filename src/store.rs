@@ -178,14 +178,13 @@ impl KeyValueStore {
 
     #[cfg(test)]
     pub async fn statistics(&self) -> crate::test_utils::CacheStatistics {
+        use glide_core_engine::from_redis_value;
+
         let client = self.client();
 
-        let hit: usize =
-            glide_core_engine::from_redis_value(&client.cache_hit_rate().unwrap()).unwrap();
-        let miss: usize =
-            glide_core_engine::from_redis_value(&client.cache_miss_rate().unwrap()).unwrap();
-        let invalidate: usize =
-            glide_core_engine::from_redis_value(&client.cache_evictions().unwrap()).unwrap();
+        let hit: usize = from_redis_value(&client.cache_hit_rate().unwrap()).unwrap();
+        let miss: usize = from_redis_value(&client.cache_miss_rate().unwrap()).unwrap();
+        let invalidate: usize = from_redis_value(&client.cache_evictions().unwrap()).unwrap();
 
         crate::test_utils::CacheStatistics {
             hit,
