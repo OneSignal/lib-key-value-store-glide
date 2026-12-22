@@ -6,16 +6,8 @@ to obtain and refresh the required credential as needed.
 
 ## Version restrictions
 
-The glide-core crate from valkey-glide lays a number of versioning restrictions we must abide by
-to use it. These include:
-
-- This must be included in your `.cargo/config.toml` file or your project will not build:
-```
-[env]
-GLIDE_VERSION = "0.1.0"
-```
-- The _exact_ redis-rs included in this crate must be used if you want to interact with any redis-rs type
-(calling `from_redis_value` for example).
+The _exact_ redis-rs included in this crate must be used if you want to interact with any redis-rs type
+(calling `from_redis_value` for example). This is re-exported via `glide_core_engine`
 
 There are built in helper methods in redis_extensions.rs to reduce the need for this, as this can be problematic
 for some projects which include a more recent version of the same crate.
@@ -24,7 +16,7 @@ This crate reexports all of the vendored Redis, so when necessary it can be acce
 redis-rs versions already included:
 
 ```
-use key_value_store_glide::redis as glide_redis;
+use key_value_store_glide::glide_core_engine as glide_redis;
 ```
 
 otherwise you may get errors like:
