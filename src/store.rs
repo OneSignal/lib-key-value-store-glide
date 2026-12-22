@@ -3,6 +3,7 @@ use std::{ops::RangeInclusive, sync::Arc};
 use arc_swap::ArcSwap;
 use glide_core::{
     client::{AuthenticationInfo, Client, ConnectionRetryStrategy, NodeAddress, NodeDiscoveryMode},
+    rdma::RdmaSetting,
     ConnectionRequest,
 };
 
@@ -72,6 +73,7 @@ impl KeyValueStore {
             addresses: vec![NodeAddress {
                 host: config.host.clone(),
                 port: config.port,
+                unix_socket_path: None,
             }],
             connection_retry_strategy: Some(ConnectionRetryStrategy {
                 exponent_base: 2,
@@ -110,6 +112,13 @@ impl KeyValueStore {
             compression_config: None,
             pubsub_reconciliation_interval_ms: None,
             address_resolver: None,
+            lib_ver: None,
+            recovery_requests_queue_size: None,
+            client_cert_path: None,
+            client_key_path: None,
+            cert_reload: None,
+            rdma: RdmaSetting::default(),
+            client_circuit_breaker: None,
         }
     }
 
@@ -169,12 +178,13 @@ impl KeyValueStore {
 
     #[cfg(test)]
     pub async fn statistics(&self) -> crate::test_utils::CacheStatistics {
+        use glide_core_engine::from_redis_value;
+
         let client = self.client();
 
-        let hit: usize = redis::from_redis_value(&client.cache_hit_rate().unwrap()).unwrap();
-        let miss: usize = redis::from_redis_value(&client.cache_miss_rate().unwrap()).unwrap();
-        let invalidate: usize =
-            redis::from_redis_value(&client.cache_evictions().unwrap()).unwrap();
+        let hit: usize = from_redis_value(&client.cache_hit_rate().unwrap()).unwrap();
+        let miss: usize = from_redis_value(&client.cache_miss_rate().unwrap()).unwrap();
+        let invalidate: usize = from_redis_value(&client.cache_evictions().unwrap()).unwrap();
 
         crate::test_utils::CacheStatistics {
             hit,
@@ -188,7 +198,7 @@ impl KeyValueStore {
 mod tests {
     use std::time::Duration;
 
-    use redis::PipelineRetryStrategy;
+    use glide_core_engine::{cmd, PipelineRetryStrategy};
     use serial_test::serial;
 
     use super::*;
@@ -338,7 +348,7 @@ mod tests {
             let mut client = client.clone();
             tokio::spawn(async move {
                 client
-                    .send_command(redis::cmd("debug").arg("sleep").arg(2), None)
+                    .send_command(cmd("debug").arg("sleep").arg(2), None)
                     .await
                     .expect("Failed to sleep");
             })
@@ -368,7 +378,7 @@ mod tests {
 
         let sleep_task = tokio::spawn(async move {
             client1
-                .send_command(redis::cmd("debug").arg("sleep").arg(3), None)
+                .send_command(cmd("debug").arg("sleep").arg(3), None)
                 .await
                 .expect("Failed to sleep");
         });
@@ -377,7 +387,7 @@ mod tests {
         let mut client2 = store.client();
 
         client2
-            .send_command(redis::cmd("debug").arg("sleep").arg(1), None)
+            .send_command(cmd("debug").arg("sleep").arg(1), None)
             .await
             .expect("Failed to sleep");
 
@@ -420,12 +430,12 @@ mod tests {
 
         let key = &random_key();
 
-        let mut pipeline = redis::pipe();
+        let mut pipeline = glide_core_engine::pipe();
         pipeline.get(key);
         pipeline.set_ex(key, 1, 60);
         pipeline.get(key);
 
-        let (first, _, second): (Option<u32>, (), u32) = redis::from_redis_value(
+        let (first, _, second): (Option<u32>, (), u32) = glide_core_engine::from_redis_value(
             &client
                 .send_pipeline(
                     &pipeline,

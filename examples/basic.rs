@@ -2,8 +2,7 @@ use std::fs::File;
 
 use key_value_store_glide::{KeyValueStore, KeyValueStoreConfig, RedisExtensions};
 
-use glide_redis::Cmd;
-use key_value_store_glide::redis as glide_redis;
+use glide_core_engine::Cmd;
 
 // This example shows how to call Valkey APIs both built in and custom
 #[tokio::main]

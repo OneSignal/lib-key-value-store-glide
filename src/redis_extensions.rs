@@ -1,4 +1,4 @@
-use redis::{from_redis_value, Cmd, FromRedisValue, RedisResult, ToRedisArgs};
+use glide_core_engine::{from_redis_value, Cmd, FromRedisValue, RedisResult, ToRedisArgs};
 
 #[async_trait::async_trait]
 pub trait RedisExtensions {
